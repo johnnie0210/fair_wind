@@ -882,7 +882,7 @@ function departSheet(ship) {
       const after = ship.morale - W.R.morale.perVoyage;
       const doGo = () => {
         closeSheet();
-        actWithFx({ key: `depart:${ship.uid}`, sel: `[data-act="depart"][data-ship="${ship.uid}"]`, fx: 'departure', size: 200 },
+        actWithFx({ key: `depart:${ship.uid}`, sel: `[data-act="depart"][data-ship="${ship.uid}"]`, fx: 'departure', center: true, size: 200 },
           E.depart, { shipUid: ship.uid, toId }, 'sail');
       };
       const warns = [];
@@ -939,14 +939,14 @@ function lockBusyButtons() {
  * 미리 사본 상태로 실행해 보고 실패할 일이면 (예 : 금화 부족) 애니메이션 없이 바로 안내한다.
  * 애니메이션을 못 띄우면 바로 적용한다. 재생 중에도 다른 조작은 그대로 된다.
  */
-async function actWithFx({ key, sel, fx, anchor = null, size }, fn, args, sound) {
+async function actWithFx({ key, sel, fx, anchor = null, center = false, size }, fn, args, sound) {
   if (busy.has(key)) return null;
   const probe = fn(W, structuredClone(S), args, now());
   if (!probe.ok) return act(fn, args, sound);
   busy.set(key, sel);
   lockBusyButtons();
   try {
-    await playFx(fx, { anchor: anchor || document.querySelector(sel), size });
+    await playFx(fx, { anchor: center ? null : anchor || document.querySelector(sel), size });
   } finally {
     busy.delete(key);
   }
@@ -1051,9 +1051,13 @@ const ACTIONS = {
     E.repair, { shipUid: Number(d.ship) }, 'click'),
   rest: (d, el) => actWithFx({ key: `rest:${d.ship}`, sel: `[data-act="rest"][data-ship="${d.ship}"]`, fx: 'rest', anchor: el },
     E.rest, { shipUid: Number(d.ship) }, 'click'),
-  pirate: (d) => {
-    const r = act(E.resolvePirate, { shipUid: Number(d.ship), choice: d.choice }, d.choice === 'fight' ? 'thunder' : 'coin');
-    if (r.ok && r.won === false) Snd.play('alarm');
+  pirate: async (d, el) => {
+    const args = { shipUid: Number(d.ship), choice: d.choice };
+    // 싸우기는 전투, 몸값은 몸값 애니메이션 뒤 결과 적용 (재생 중엔 그 배의 몸값·싸우기 버튼 모두 잠금)
+    const fight = d.choice === 'fight';
+    const r = await actWithFx({ key: `pirate:${d.ship}`, sel: `[data-act="pirate"][data-ship="${d.ship}"]`, fx: fight ? 'battle' : 'ransom', anchor: el.closest('.pirate-alert') || el, size: fight ? 200 : 160 },
+      E.resolvePirate, args, fight ? 'thunder' : 'coin');
+    if (r?.ok && r.won === false) Snd.play('alarm');
   },
   'expand-wh': () => act(E.expandWarehouse, null, 'click'),
   'expand-fleet': () => act(E.expandFleet, null, 'click'),

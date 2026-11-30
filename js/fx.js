@@ -8,10 +8,13 @@ const FILES = {
   departure: 'assets/animations/departure.json',
   attendance: 'assets/animations/attendance.json',
   sell: 'assets/animations/sell.json',
-  rest: 'assets/animations/rest.json',
+  rest: 'assets/animations/rest3.json',
+  battle: 'assets/animations/battle.json',
+  ransom: 'assets/animations/ransom.json',
 };
-/** 재생 상한 (이보다 길면 끊고 넘어감) */
+/** 재생 상한 (이보다 길면 끊고 넘어감). 출항·전투는 3초짜리 */
 const MAX_MS = 2000;
+const MAX_MS_BY = { departure: 3000, battle: 3000 };
 
 /** 애니메이션 JSON 원문 (lottie가 데이터를 고쳐 쓰므로 재생할 때마다 새로 파싱) */
 const cache = new Map();
@@ -72,7 +75,7 @@ export async function playFx(name, { anchor = null, size = 160 } = {}) {
       box.remove();
       resolve(played);
     };
-    const timer = setTimeout(() => finish(true), MAX_MS + 150);
+    const timer = setTimeout(() => finish(true), (MAX_MS_BY[name] || MAX_MS) + 150);
     try {
       anim = lottie.loadAnimation({ container: box, renderer: 'svg', loop: false, autoplay: true, animationData: data });
       anim.addEventListener('complete', () => finish(true));
