@@ -118,6 +118,7 @@ async function boot() {
   render();
   if (firstRun) showTitle();
   else if (since != null && t - since >= SUMMARY_MIN_AWAY) showSummary(since, t);
+  if (!firstRun && !ui.summaryOpen) maybeShowOverview();
   S.lastSeen = t;
   save();
   maybeShowAttendance();
@@ -573,6 +574,7 @@ function renderVoyage() {
     </header>
     <div class="vd-sea">
       ${img(geo.file, `${esc(left.name)}–${esc(right.name)} 항로`, 'vd-route')}
+      ${compassHtml(geo)}
       <svg class="vd-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <polyline class="vd-line" points="${ptsAttr(geo.pts)}" vector-effect="non-scaling-stroke"/>
         <polyline class="vd-done" data-vd-done points="${ptsAttr(donePts(geo, p))}" vector-effect="non-scaling-stroke"/>
@@ -601,6 +603,66 @@ function renderVoyage() {
     </section>
   </div>`;
   el.hidden = false;
+  spinNeedle(v, routeBearing(v.from, v.to));
+}
+
+/* 나침반 : 항로 방위(route_bearing)를 가리키는 바늘. 상세보기를 열 때마다 북쪽(0도)에서 방위까지 돈다 */
+const COMPASS_SIZE = 90; // 배 토큰(72px) x 1.25
+const COMPASS_PAD = 12;
+const COMPASS_CORNERS = ['tr', 'tl', 'br', 'bl'];
+/** 방위 (0 북, 90 동). 키는 "{출발}-{도착}", 없으면 북쪽 */
+function routeBearing(fromId, toId) {
+  const deg = Number(W.data.route_bearing?.[`${fromId}-${toId}`]);
+  return Number.isFinite(deg) ? deg : 0;
+}
+/** 오른쪽 위가 기본. 항로선·항구 이름과 겹치면 가장 덜 겹치는 모서리 */
+function compassCorner(geo) {
+  const w = Math.min(innerWidth, 560);
+  const h = w / ROUTE_ASPECT;
+  const px = geo.pts.map(([x, y]) => [(x / 100) * w, (y / 100) * h]);
+  const marks = [];
+  for (let i = 1; i < px.length; i++) {
+    for (let k = 0; k <= 10; k++) {
+      const x = px[i - 1][0] + ((px[i][0] - px[i - 1][0]) * k) / 10;
+      const y = px[i - 1][1] + ((px[i][1] - px[i - 1][1]) * k) / 10;
+      marks.push([x - 6, y - 6, x + 6, y + 6]);
+    }
+  }
+  const [L, R] = [px[0], px[px.length - 1]];
+  marks.push([L[0] - 30, L[1] + 12, L[0] + 70, L[1] + 42], [R[0] - 70, R[1] + 12, R[0] + 30, R[1] + 42]);
+  let best = COMPASS_CORNERS[0];
+  let fewest = Infinity;
+  for (const c of COMPASS_CORNERS) {
+    const x0 = c[1] === 'r' ? w - COMPASS_PAD - COMPASS_SIZE : COMPASS_PAD;
+    const y0 = c[0] === 't' ? COMPASS_PAD : h - COMPASS_PAD - COMPASS_SIZE;
+    const hit = marks.filter((m) => m[0] < x0 + COMPASS_SIZE && m[2] > x0 && m[1] < y0 + COMPASS_SIZE && m[3] > y0).length;
+    if (hit < fewest) { best = c; fewest = hit; }
+    if (!hit) break;
+  }
+  return best;
+}
+/** 나침반 그림 + 바늘 (그림을 못 읽으면 나침반 전체를 뺀다) */
+function compassHtml(geo) {
+  return `<div class="vd-compass ${compassCorner(geo)}" aria-hidden="true">
+        <img src="${imgSrc('compass-rose.webp')}" alt="" onerror="this.parentNode.remove()">
+        <div class="vd-needle" data-vd-needle><svg viewBox="0 0 100 100">
+          <polygon points="50,6 58,50 42,50" fill="#C0392B"/>
+          <polygon points="50,94 58,50 42,50" fill="#FFF8E7"/>
+          <circle cx="50" cy="50" r="6" fill="#D99A26"/>
+        </svg></div>
+      </div>`;
+}
+/** 바늘 회전 : 직전 각도(처음 열면 0)에서 방위까지. 다시 그려도 같은 방위면 그 자리 */
+function spinNeedle(v, deg) {
+  const nd = document.querySelector('[data-vd-needle]');
+  if (!nd) return;
+  const start = v.needleDeg ?? 0;
+  v.needleDeg = deg;
+  nd.style.transform = `rotate(${start}deg)`;
+  if (start === deg) return;
+  nd.getBoundingClientRect();
+  nd.classList.add('turning');
+  nd.style.transform = `rotate(${deg}deg)`;
 }
 /** 노선 그림과 그 위 항로 (pts 첫 점 L = 왼쪽 = position 낮은 항구 표지, 끝 점 R = 오른쪽) */
 function routeGeo(fromId, toId) {
@@ -770,7 +832,7 @@ function viewQuest(t) {
 }
 /** 오늘 받을 출석 보상이 있으면 팝업 (요약·타이틀·다른 창이 없을 때, 하루 한 번) */
 function maybeShowAttendance() {
-  if (!W.data.attendance || ui.summaryOpen || ui.sheet || !$('#title').hidden) return;
+  if (!W.data.attendance || ui.summaryOpen || ui.sheet || !$('#title').hidden || !$('#overview').hidden) return;
   const t = now();
   const st = E.attendanceState(W, S, t);
   if (st.claimed || ui.attendPopup === st.today) return;
@@ -795,6 +857,7 @@ function viewSettings() {
     <label class="toggle"><span>${icon('bell')} 알림</span><input type="checkbox" data-change="notify" ${S.settings.notify ? 'checked' : ''}></label>
     <p class="muted small">${perm === 'unsupported' ? '이 브라우저는 알림을 지원하지 않아요.' : perm === 'denied' ? '브라우저에서 알림이 차단돼 있어요. 사이트 설정에서 허용해 주세요.' : '앱(탭)이 열려 있는 동안 배 도착·해적·폭풍을 알려 드려요. 서버가 없어 앱을 완전히 끄면 알림이 오지 않고, 다시 열 때 그동안 일어난 일을 보여 드려요.'}</p>
     <label class="slider"><span>${icon('volume')} 음량 <b id="vol-val">${S.settings.volume}</b></span><input type="range" min="0" max="100" step="5" value="${S.settings.volume}" data-change="volume"></label>
+    <button class="btn" data-act="overview-open">${icon('log')}게임 개요 다시 보기</button>
     <button class="btn danger" data-act="reset">저장 초기화</button>
   </section>
   <section class="card rules"><h2>${icon('log')} 규칙 한눈에</h2>
@@ -906,6 +969,30 @@ function showTitle() {
     <p class="title-en">${esc(d.english_name)}</p>
     <p class="title-concept">${esc(d.concept)}</p>
     <button class="btn gold wide" data-act="title-start">${icon('sail')}출항하기</button>
+  </div>`;
+  el.hidden = false;
+}
+
+/** 게임 개요 (첫 실행 1번, 설정에서 다시 보기) */
+const OVERVIEW_KEY = 'seenGameOverview';
+function maybeShowOverview() {
+  if (store.get(OVERVIEW_KEY)) return false;
+  showOverview(false);
+  return true;
+}
+function showOverview(replay) {
+  ui.overviewReplay = replay;
+  const cards = [
+    ['coin', '무역', '항구마다 물건값이 달라요. 싸게 사서, 비싸게 파는 게 기본이에요.'],
+    ['sail', '항해', '배를 보내면 실제 시간으로 항해해요. 자는 동안에도 배는 목적지로 가요.'],
+    ['wrench', '관리', '내버려두면 손해예요. 창고가 차고 화물값이 떨어지고, 배도 닳아요. 해적과 폭풍도 조심하세요.'],
+  ].map(([ic, title, text], i) => `<li class="ov-card"><span class="ov-num">${i + 1}</span><div><h3>${icon(ic)}${title}</h3><p>${text}</p></div></li>`).join('');
+  const el = $('#overview');
+  el.innerHTML = `<div class="overview-card" role="dialog" aria-modal="true" aria-labelledby="ov-title">
+    <h2 id="ov-title">게임 개요</h2>
+    <ol class="ov-cards">${cards}</ol>
+    <p class="ov-goal">${icon('fame')}명성을 쌓으면 새 항구와 배가 열려요.</p>
+    <button class="btn gold wide" data-act="overview-start">${icon('sail')}게임 시작</button>
   </div>`;
   el.hidden = false;
 }
@@ -1066,9 +1153,17 @@ const ACTIONS = {
   'item-buy': (d, el) => actWithFx({ key: `item-buy:${d.item}`, sel: `[data-act="item-buy"][data-item="${d.item}"]`, fx: 'purchase', anchor: el, size: 140 },
     E.buyItem, { itemId: d.item }),
   'item-use': (d) => useItemFlow(d.item),
-  'title-start': () => { $('#title').hidden = true; $('#title').innerHTML = ''; Snd.play('sail'); maybeShowAttendance(); },
+  'title-start': () => { $('#title').hidden = true; $('#title').innerHTML = ''; Snd.play('sail'); if (!maybeShowOverview()) maybeShowAttendance(); },
+  'overview-open': () => showOverview(true),
+  'overview-start': () => {
+    $('#overview').hidden = true; $('#overview').innerHTML = '';
+    if (ui.overviewReplay) return;
+    store.set(OVERVIEW_KEY, '1');
+    Snd.play('sail');
+    maybeShowAttendance();
+  },
   'tut-done': () => { S.tutorial.done = true; save(); render(); },
-  'summary-close': () => { $('#summary').hidden = true; $('#summary').innerHTML = ''; ui.summaryOpen = false; ui.portId = defaultPort(); render(); maybeShowAttendance(); },
+  'summary-close': () => { $('#summary').hidden = true; $('#summary').innerHTML = ''; ui.summaryOpen = false; ui.portId = defaultPort(); render(); if (!maybeShowOverview()) maybeShowAttendance(); },
   'attend-claim': (d, el) => actWithFx({ key: 'attend', sel: '[data-act="attend-claim"]', fx: 'attendance', anchor: el, size: 180 },
     E.claimAttendance, null, 'bell'),
   'quest-claim': (d) => act(E.claimQuest, { questId: d.quest }, 'coin'),

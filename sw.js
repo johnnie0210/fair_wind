@@ -2,7 +2,7 @@
  * 앱 파일을 설치 때 모두 저장하고, 네트워크가 되면 새 파일로 갱신한다.
  * 앱 파일을 바꾸면 CACHE 버전을 올린다.
  */
-const CACHE = 'fair-wind-v18';
+const CACHE = 'fair-wind-v20';
 const ASSETS = [
   './',
   './index.html',
@@ -17,9 +17,10 @@ const ASSETS = [
   './data/game-data.json',
   './manifest.webmanifest',
 ];
-/** 없어도 게임은 도는 파일 (버튼 피드백 애니메이션) : 하나가 없어도 설치는 계속 */
+/** 없어도 게임은 도는 파일 (버튼 피드백 애니메이션·나침반) : 하나가 없어도 설치는 계속 */
 const OPTIONAL = [
   './vendor/lottie_light.min.js',
+  './assets/images/compass-rose.webp',
   './assets/animations/repair.json',
   './assets/animations/purchase.json',
   './assets/animations/departure.json',
