@@ -11,6 +11,8 @@ const FILES = {
   rest: 'assets/animations/rest3.json',
   battle: 'assets/animations/battle.json',
   ransom: 'assets/animations/ransom.json',
+  victory: 'assets/animations/victory.json',
+  defeat: 'assets/animations/defeat.json',
 };
 /** 재생 상한 (이보다 길면 끊고 넘어감). 출항·전투는 3초짜리 */
 const MAX_MS = 2000;

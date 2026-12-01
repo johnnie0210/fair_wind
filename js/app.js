@@ -238,7 +238,8 @@ const tokenPos = (x, y) => `transform:translate(${x.toFixed(2)}px,${y.toFixed(2)
 
 /* ---------- 공통 카드 ---------- */
 function pirateAlerts() {
-  return S.ships.filter((s) => s.status === 'pirate').map((ship) => {
+  // 전투 결과 애니메이션이 끝날 때까지는 (이미 판정됐어도) 잠긴 버튼과 함께 남겨 둔다
+  return S.ships.filter((s) => s.status === 'pirate' || busy.has(`pirate:${s.uid}`)).map((ship) => {
     const t = now();
     const value = E.cargoValue(W, S, ship, t);
     const win = E.battleWinChance(W, ship);
@@ -750,7 +751,23 @@ function buffBar(t) {
 /** 관리자 테스트 버튼 (주소에 ?dev 를 붙였을 때만) */
 function devTools() {
   return `<p class="muted small">아이템 사용 테스트용이에요. 일반 주소에서는 보이지 않아요.</p>
-    <div class="row-btns">${[10000, 100000].map((a) => `<button class="btn small gold" data-act="dev-gold" data-amount="${a}">금화 +${n(a)}</button>`).join('')}<button class="btn small" data-act="dev-items">아이템 8종 +1</button></div>`;
+    <div class="row-btns">${[10000, 100000].map((a) => `<button class="btn small gold" data-act="dev-gold" data-amount="${a}">금화 +${n(a)}</button>`).join('')}<button class="btn small" data-act="dev-items">아이템 8종 +1</button></div>
+    <p class="muted small">항해 중인 배 1척을 해적과 마주치게 해요. 항구 화면에서 [싸우기]를 누르면 정한 결과가 나와요.</p>
+    <div class="row-btns"><button class="btn small" data-act="dev-pirate" data-won="1">해적 조우 (승리)</button><button class="btn small" data-act="dev-pirate" data-won="0">해적 조우 (패배)</button></div>`;
+}
+/** 관리자 테스트 : 해적 전투 결과 고정 (dev-pirate로 정한 배만, 판정 직전 난수 상태를 맞춘다) */
+const devPirate = new Map();
+function devForcedBattle(shipUid) {
+  if (!DEV || !devPirate.has(shipUid)) return E.resolvePirate;
+  const won = devPirate.get(shipUid);
+  return (W2, S2, args, t) => {
+    const ship = S2.ships.find((x) => x.uid === shipUid);
+    const chance = ship ? E.battleWinChance(W2, ship) : 0.5;
+    for (let k = 1; k < 100000; k++) if ((E.rand({ rng: k }) < chance) === won) { S2.rng = k; break; }
+    const r = E.resolvePirate(W2, S2, args, t);
+    if (S2 === S && r.ok) devPirate.delete(shipUid);
+    return r;
+  };
 }
 /** 다음 판매에 붙는 황금 깃발 배율 (판매 미리보기용) */
 function saleFlag() {
@@ -1025,23 +1042,36 @@ function lockBusyButtons() {
  * 버튼 피드백 애니메이션을 1회 재생한 뒤 효과 적용 (act).
  * 미리 사본 상태로 실행해 보고 실패할 일이면 (예 : 금화 부족) 애니메이션 없이 바로 안내한다.
  * 애니메이션을 못 띄우면 바로 적용한다. 재생 중에도 다른 조작은 그대로 된다.
+ * outcome(r) : 적용 결과에 맞는 두 번째 애니메이션 이름. 첫 애니메이션 뒤 바로 적용·저장하고,
+ *   두 번째 애니메이션이 끝난 뒤 결과를 안내한다 (재생 중 버튼 잠금 유지, 못 띄우면 바로 안내).
  */
-async function actWithFx({ key, sel, fx, anchor = null, center = false, size }, fn, args, sound) {
+async function actWithFx({ key, sel, fx, anchor = null, center = false, size, outcome = null }, fn, args, sound) {
   if (busy.has(key)) return null;
   const probe = fn(W, structuredClone(S), args, now());
   if (!probe.ok) return act(fn, args, sound);
   busy.set(key, sel);
   lockBusyButtons();
+  const at = center ? null : anchor || document.querySelector(sel);
+  let r = null;
   try {
-    await playFx(fx, { anchor: center ? null : anchor || document.querySelector(sel), size });
+    await playFx(fx, { anchor: at, size });
+    if (outcome) {
+      r = fn(W, S, args, now());
+      save();
+      const next = r.ok ? outcome(r) : null;
+      if (next) await playFx(next, { anchor: at, size });
+    }
   } finally {
     busy.delete(key);
   }
-  return act(fn, args, sound);
+  return r ? showResult(r, sound) : act(fn, args, sound);
 }
 
 function act(fn, args, sound = 'coin') {
-  const r = fn(W, S, args, now());
+  return showResult(fn(W, S, args, now()), sound);
+}
+/** 행동 결과 안내 · 저장 · 다시 그리기 */
+function showResult(r, sound = 'coin') {
   if (r.ok) { toast(r.msg, r.won === false ? 'lose' : 'info'); Snd.play(sound); } else { toast(r.error, 'error'); Snd.play('error'); }
   E.syncTutorial(W, S);
   closeSheet();
@@ -1140,10 +1170,11 @@ const ACTIONS = {
     E.rest, { shipUid: Number(d.ship) }, 'click'),
   pirate: async (d, el) => {
     const args = { shipUid: Number(d.ship), choice: d.choice };
-    // 싸우기는 전투, 몸값은 몸값 애니메이션 뒤 결과 적용 (재생 중엔 그 배의 몸값·싸우기 버튼 모두 잠금)
+    // 싸우기는 전투 → 승리/패배, 몸값은 몸값 애니메이션 뒤 결과 적용 (재생 중엔 그 배의 몸값·싸우기 버튼 모두 잠금)
     const fight = d.choice === 'fight';
-    const r = await actWithFx({ key: `pirate:${d.ship}`, sel: `[data-act="pirate"][data-ship="${d.ship}"]`, fx: fight ? 'battle' : 'ransom', anchor: el.closest('.pirate-alert') || el, size: fight ? 200 : 160 },
-      E.resolvePirate, args, fight ? 'thunder' : 'coin');
+    const r = await actWithFx({ key: `pirate:${d.ship}`, sel: `[data-act="pirate"][data-ship="${d.ship}"]`, fx: fight ? 'battle' : 'ransom', anchor: el.closest('.pirate-alert') || el, size: fight ? 200 : 160,
+      outcome: fight ? (res) => (res.won ? 'victory' : 'defeat') : null },
+      fight ? devForcedBattle(args.shipUid) : E.resolvePirate, args, fight ? 'thunder' : 'coin');
     if (r?.ok && r.won === false) Snd.play('alarm');
   },
   'expand-wh': () => act(E.expandWarehouse, null, 'click'),
@@ -1178,6 +1209,16 @@ const ACTIONS = {
     S.gold += amount;
     E.addLog(S, now(), 'shop', `관리자 테스트 : 금화 +${n(amount)}`);
     toast(`금화 +${n(amount)} (보유 ${n(S.gold)})`, 'info'); Snd.play('coin'); save(); render();
+  },
+  'dev-pirate': (d) => {
+    const ship = S.ships.find((x) => x.status === 'sailing' && x.voyage);
+    if (!ship) { toast('항해 중인 배가 없어요. 먼저 출항해 주세요.', 'error'); Snd.play('error'); return; }
+    ship.status = 'pirate';
+    ship.voyage.pausedAt = now();
+    devPirate.set(ship.uid, d.won === '1');
+    E.addLog(S, now(), 'pirate', `관리자 테스트 : ${ship.name} 해적 조우 (${d.won === '1' ? '승리' : '패배'} 고정)`, { ship: ship.uid });
+    toast(`${ship.name}이(가) 해적을 만났어요. 항구 화면에서 [싸우기]를 눌러 보세요.`, 'info');
+    ui.tab = 'port'; save(); render(); window.scrollTo(0, 0);
   },
   'dev-items': () => {
     E.ensureItemState(S);

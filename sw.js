@@ -2,7 +2,7 @@
  * 앱 파일을 설치 때 모두 저장하고, 네트워크가 되면 새 파일로 갱신한다.
  * 앱 파일을 바꾸면 CACHE 버전을 올린다.
  */
-const CACHE = 'fair-wind-v20';
+const CACHE = 'fair-wind-v21';
 const ASSETS = [
   './',
   './index.html',
@@ -29,6 +29,8 @@ const OPTIONAL = [
   './assets/animations/rest3.json',
   './assets/animations/battle.json',
   './assets/animations/ransom.json',
+  './assets/animations/victory.json',
+  './assets/animations/defeat.json',
 ];
 
 self.addEventListener('install', (e) => {
