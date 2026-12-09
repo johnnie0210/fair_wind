@@ -13,7 +13,7 @@ const H = E.HOUR;
 
 let W = null;
 let S = null;
-const ui = { tab: 'port', portId: 'lisbon', shipUid: null, mapFrom: null, sheet: null, summaryOpen: false, sig: '', voyage: null };
+const ui = { tab: 'port', portId: 'lisbon', shipUid: null, mapFrom: null, sheet: null, summaryOpen: false, sig: '', voyage: null, routePreview: null, devRouteKey: null };
 let lastSave = 0;
 
 /* ---------- 저장 ---------- */
@@ -521,6 +521,7 @@ function viewMap(t) {
 function openVoyage(uid) {
   const ship = shipByUid(uid);
   if (!ship?.voyage) return;
+  ui.routePreview = null;
   ui.voyage = { uid: ship.uid, from: ship.voyage.from, to: ship.voyage.to };
   try { history.pushState({ voyage: ship.uid }, ''); } catch { /* 무시 */ }
   renderVoyage();
@@ -700,6 +701,104 @@ function donePts(geo, p) {
   return E.routeGoesRight(W, geo.fromId, geo.toId) ? [...geo.pts.slice(0, i), [x, y]] : [[x, y], ...geo.pts.slice(i)];
 }
 const ptsAttr = (pts) => pts.map(([x, y]) => `${+x.toFixed(3)},${+y.toFixed(3)}`).join(' ');
+
+/* 개발용 항로 미리보기 (?dev) : 노선 그림 위 항로·항구 표지·배 자리 확인. 저장 데이터는 건드리지 않는다 */
+const ROUTE_KEYS = Object.keys(ROUTE_PATHS);
+const routeLabel = (key) => key.split('-').map((id) => W.port[id]?.name || id).join('–');
+const devRouteOptions = (sel) => ROUTE_KEYS.map((k) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(routeLabel(k))}</option>`).join('');
+/** 미리보기 열기 (key 없으면 설정 화면에서 고른 노선) */
+function openRoutePreview(key) {
+  if (ui.voyage) closeVoyage();
+  ui.routePreview = { key: key || ui.devRouteKey || ROUTE_KEYS[0], p: 0.5, rev: false, ship: 0 };
+  renderRoutePreview();
+  $('#voyage').scrollTop = 0;
+}
+function closeRoutePreview() {
+  ui.routePreview = null;
+  const el = $('#voyage');
+  el.hidden = true; el.innerHTML = '';
+}
+/** 미리보기 그리기 : 항해 상세와 같은 그림·항로선·표지·배 토큰 */
+function renderRoutePreview() {
+  const rp = ui.routePreview;
+  const el = $('#voyage');
+  const [a, b] = rp.key.split('-');
+  const [fromId, toId] = rp.rev ? [b, a] : [a, b];
+  const geo = routeGeo(fromId, toId);
+  const [left, right] = [W.port[a], W.port[b]].sort((x, y) => x.position - y.position);
+  const type = W.ships[rp.ship] || W.ships[0];
+  const goesRight = E.routeGoesRight(W, fromId, toId);
+  const flip = type.facing === 'right' ? !goesRight : goesRight;
+  const idx = ROUTE_KEYS.indexOf(rp.key);
+  el.innerHTML = `<div class="vd" role="dialog" aria-modal="true" aria-label="항로 미리보기">
+    <header class="vd-top">
+      <button class="vd-close" data-act="dev-route-close" aria-label="닫기">${icon('close')}</button>
+      <div class="vd-ports"><span class="vd-port"><span><small>출항지</small><b>${esc(W.port[fromId].name)}</b></span></span>
+        ${icon('arrow', 'vd-arrow')}
+        <span class="vd-port to"><span><small>목적지</small><b>${esc(W.port[toId].name)}</b></span></span></div>
+    </header>
+    <div class="vd-sea">
+      ${img(geo.file, `${esc(left.name)}–${esc(right.name)} 항로`, 'vd-route')}
+      ${compassHtml(geo)}
+      <svg class="vd-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <polyline class="vd-line" points="${ptsAttr(geo.pts)}" vector-effect="non-scaling-stroke"/>
+        <polyline class="vd-done" data-vd-done points="${ptsAttr(donePts(geo, rp.p))}" vector-effect="non-scaling-stroke"/>
+      </svg>
+      <span class="vd-end ${left.id === fromId ? 'start' : ''}" style="left:${geo.L[0]}%;top:${geo.L[1]}%"></span>
+      <span class="vd-end ${right.id === fromId ? 'start' : ''}" style="left:${geo.R[0]}%;top:${geo.R[1]}%"></span>
+      <b class="vd-name left" style="left:max(4px, calc(${geo.L[0]}% - 28px));top:calc(${geo.L[1]}% + 12px)">${esc(left.name)}</b>
+      <b class="vd-name right" style="right:max(4px, calc(${(100 - geo.R[0]).toFixed(1)}% - 28px));top:calc(${geo.R[1]}% + 12px)">${esc(right.name)}</b>
+      <div class="vd-ship" data-vd-ship style="${shipStyle(geo, rp.p)}">
+        <div class="vd-token">${img(type.image, esc(type.name), flip ? 'flip' : '')}</div>
+      </div>
+    </div>
+    <section class="vd-info">
+      <p class="muted small">개발용 항로 미리보기예요. ${esc(geo.file)} · 항로점 ${geo.pts.length}개 · 왼쪽 표지 (${geo.L.join(', ')}) · 오른쪽 표지 (${geo.R.join(', ')})</p>
+      <label class="assign">노선 <select data-change="dev-route">${devRouteOptions(rp.key)}</select></label>
+      <label class="assign">배 <select data-change="dev-route-ship">${W.ships.map((s, i) => `<option value="${i}" ${i === rp.ship ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+      <label class="slider"><span>진행률 <b data-vd-pct>${Math.round(rp.p * 100)}%</b></span><input type="range" min="0" max="100" step="1" value="${Math.round(rp.p * 100)}" data-change="dev-route-p"></label>
+      <div class="row-btns">
+        <button class="btn small" data-act="dev-route-step" data-d="-1" ${idx <= 0 ? 'disabled' : ''}>이전 노선</button>
+        <button class="btn small" data-act="dev-route-rev">방향 바꾸기</button>
+        <button class="btn small" data-act="dev-route-play">처음부터 재생</button>
+        <button class="btn small" data-act="dev-route-step" data-d="1" ${idx >= ROUTE_KEYS.length - 1 ? 'disabled' : ''}>다음 노선</button>
+      </div>
+      <button class="btn primary wide" data-act="dev-route-close">닫기</button>
+    </section>
+  </div>`;
+  el.hidden = false;
+  spinNeedle(rp, routeBearing(fromId, toId));
+}
+/** 진행률만 바꿔 배 자리·지나온 항로 갱신 */
+function setRoutePreviewP(p) {
+  const rp = ui.routePreview;
+  if (!rp) return;
+  rp.p = Math.min(1, Math.max(0, p));
+  const [a, b] = rp.key.split('-');
+  const geo = rp.rev ? routeGeo(b, a) : routeGeo(a, b);
+  const sh = document.querySelector('[data-vd-ship]');
+  const done = document.querySelector('[data-vd-done]');
+  const pc = document.querySelector('[data-vd-pct]');
+  const rg = document.querySelector('[data-change="dev-route-p"]');
+  if (sh) sh.style.cssText = shipStyle(geo, rp.p);
+  if (done) done.setAttribute('points', ptsAttr(donePts(geo, rp.p)));
+  if (pc) pc.textContent = `${Math.round(rp.p * 100)}%`;
+  if (rg && document.activeElement !== rg) rg.value = String(Math.round(rp.p * 100));
+}
+/** 0%에서 100%까지 4초 재생 */
+function playRoutePreview() {
+  const rp = ui.routePreview;
+  if (!rp) return;
+  const id = (rp.playId = (rp.playId || 0) + 1);
+  const t0 = performance.now();
+  const step = (ts) => {
+    if (ui.routePreview !== rp || rp.playId !== id) return;
+    const p = (ts - t0) / 4000;
+    setRoutePreviewP(p);
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
 /** 1초마다 배 위치·진행률만 갱신 */
 function updateVoyageLive(t) {
   if (!ui.voyage) return;
@@ -868,7 +967,9 @@ function viewSettings() {
   const R = W.R;
   const dev = DEV ? `<section class="card dev"><h2>개발용 시간 이동</h2><p class="muted small">현재 +${(devOffset() / H).toFixed(1)}시간</p>
     <div class="row-btns">${[1, 4, 6, 12, 24].map((h) => `<button class="btn small" data-act="dev-skip" data-h="${h}">+${h}시간</button>`).join('')}<button class="btn small ghost" data-act="dev-close">앱 끄고 다시 열기(8시간)</button></div></section>
-    <section class="card dev"><h2>관리자 테스트</h2>${devTools()}</section>` : '';
+    <section class="card dev"><h2>관리자 테스트</h2>${devTools()}</section>
+    <section class="card dev"><h2>항로 미리보기</h2><p class="muted small">노선 그림 위 항로·항구 표지·배 자리를 확인해요. 저장 데이터는 바뀌지 않아요.</p>
+      <div class="row-btns"><select data-change="dev-route-pick">${devRouteOptions(ui.devRouteKey)}</select><button class="btn small" data-act="dev-route">미리보기</button></div></section>` : '';
   return `<section class="card settings">
     <h2>${icon('gear')} 설정</h2>
     <label class="toggle"><span>${icon('bell')} 알림</span><input type="checkbox" data-change="notify" ${S.settings.notify ? 'checked' : ''}></label>
@@ -1226,6 +1327,16 @@ const ACTIONS = {
     E.addLog(S, now(), 'shop', '관리자 테스트 : 아이템 8종 +1');
     toast('아이템 8종을 1개씩 보관함에 넣었어요.', 'info'); Snd.play('coin'); save(); render();
   },
+  'dev-route': () => openRoutePreview(),
+  'dev-route-close': () => closeRoutePreview(),
+  'dev-route-rev': () => { ui.routePreview.rev = !ui.routePreview.rev; ui.routePreview.p = 0; renderRoutePreview(); },
+  'dev-route-play': () => playRoutePreview(),
+  'dev-route-step': (d) => {
+    const i = ROUTE_KEYS.indexOf(ui.routePreview.key) + Number(d.d);
+    if (i < 0 || i >= ROUTE_KEYS.length) return;
+    ui.routePreview.key = ui.devRouteKey = ROUTE_KEYS[i];
+    renderRoutePreview();
+  },
 };
 
 document.addEventListener('click', (e) => {
@@ -1250,6 +1361,10 @@ document.addEventListener('input', (e) => {
     if (e.target.id === 'qty-range') setQty(Number(e.target.value));
     else $('#qty-preview').innerHTML = ui.sheet.preview(ui.sheet.get());
   }
+  if (e.target.dataset.change === 'dev-route-p') {
+    if (ui.routePreview) ui.routePreview.playId = (ui.routePreview.playId || 0) + 1;
+    setRoutePreviewP(Number(e.target.value) / 100);
+  }
   if (e.target.dataset.change === 'volume') {
     S.settings.volume = Number(e.target.value);
     Snd.setVolume(S.settings.volume / 100);
@@ -1259,6 +1374,9 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const k = e.target.dataset.change;
   if (k === 'volume') { save(); Snd.play('coin'); }
+  if (k === 'dev-route-pick') ui.devRouteKey = e.target.value;
+  if (k === 'dev-route' && ui.routePreview) { ui.routePreview.key = ui.devRouteKey = e.target.value; renderRoutePreview(); }
+  if (k === 'dev-route-ship' && ui.routePreview) { ui.routePreview.ship = Number(e.target.value); renderRoutePreview(); }
   if (k === 'assign') act(E.assignCaptain, { captainId: e.target.dataset.captain, shipUid: e.target.value ? Number(e.target.value) : null }, 'click');
   if (k === 'notify') {
     const on = e.target.checked;
@@ -1275,7 +1393,8 @@ document.addEventListener('change', (e) => {
   }
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && ui.sheet) closeSheet();
+  if (e.key === 'Escape' && ui.routePreview) closeRoutePreview();
+  else if (e.key === 'Escape' && ui.sheet) closeSheet();
   else if (e.key === 'Escape' && ui.voyage) closeVoyage();
 });
 window.addEventListener('popstate', () => closeVoyage(true));
