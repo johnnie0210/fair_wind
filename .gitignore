@@ -7,3 +7,6 @@ node_modules/
 .idea/
 .DS_Store
 Thumbs.db
+
+# 이미지 교체 전 백업
+assets/images/backup*/
