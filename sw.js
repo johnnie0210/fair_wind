@@ -2,7 +2,9 @@
  * 앱 파일을 설치 때 모두 저장하고, 네트워크가 되면 새 파일로 갱신한다.
  * 앱 파일을 바꾸면 CACHE 버전을 올린다.
  */
-const CACHE = 'fair-wind-v37';
+const CACHE = 'fair-wind-v38';
+// 같은 사이트(github.io)의 다른 앱 캐시는 지우지 않도록 이 앱 캐시만 골라 정리
+const CACHE_PREFIX = CACHE.replace(/\d+$/, '');
 const ASSETS = [
   './',
   './index.html',
@@ -55,7 +57,7 @@ async function imageUrls(cache) {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
